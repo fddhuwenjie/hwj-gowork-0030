@@ -225,9 +225,6 @@ func (s *Service) DeliveryList() []*domain.Movement {
 		if !left.PromisedDate.Equal(right.PromisedDate) {
 			return left.PromisedDate.Before(right.PromisedDate)
 		}
-		if left.Status != right.Status {
-			return left.Status == domain.StatusDelivered
-		}
 		if riskLevelOrder(left.RiskLevel) != riskLevelOrder(right.RiskLevel) {
 			return riskLevelOrder(left.RiskLevel) < riskLevelOrder(right.RiskLevel)
 		}
