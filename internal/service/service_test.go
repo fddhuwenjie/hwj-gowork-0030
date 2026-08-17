@@ -145,6 +145,65 @@ func TestInspectionFailureBlocksAssembly(t *testing.T) {
 	}
 }
 
+func TestReworkAfterCleaningDoneRequiresInspectionFailure(t *testing.T) {
+	svc := setupService()
+	promised := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	// 机芯A：拆检未通过后按流程完成清洗，应可发起返工进入下一轮。
+	movA, _ := svc.CreateMovement("A", promised, domain.RiskMedium)
+	ts := time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
+	if _, err := svc.RecordInspection(movA.ID, false, "摆轮轴榫损伤", ts); err != nil {
+		t.Fatal(err)
+	}
+	ts = ts.Add(time.Hour)
+	if _, err := svc.RecordProcess(movA.ID, domain.StepCleaning, ts, "清洗完成"); err != nil {
+		t.Fatal(err)
+	}
+	movA, _ = svc.store.GetMovement(movA.ID)
+	if movA.Status != domain.StatusCleaningDone {
+		t.Fatalf("拆检未通过并清洗后状态应为 cleaning_done, got %s", movA.Status)
+	}
+
+	movA, err := svc.Rework(movA.ID)
+	if err != nil {
+		t.Fatalf("拆检未通过并完成清洗后应可发起返工: %v", err)
+	}
+	if movA.Round != 2 || movA.Status != domain.StatusReceived {
+		t.Fatalf("返工后应进入第2轮且状态为 received, got round=%d status=%s", movA.Round, movA.Status)
+	}
+	// 旧轮次工序记录应保留。
+	if records := svc.store.GetProcessRecords(movA.ID); len(records) != 1 || records[0].Round != 1 {
+		t.Fatalf("返工后旧轮次工序记录应保留, got %+v", records)
+	}
+	// 新一轮使用独立时间序列，可重新记录拆检并继续流程。
+	ts = ts.Add(time.Hour)
+	if _, err := svc.RecordInspection(movA.ID, true, "更换零件后通过", ts); err != nil {
+		t.Fatalf("新一轮记录拆检失败: %v", err)
+	}
+
+	// 机芯B：拆检通过后完成清洗，属于正常流程的中间状态，不应允许返工。
+	movB, _ := svc.CreateMovement("B", promised, domain.RiskMedium)
+	ts = time.Date(2026, 2, 1, 8, 0, 0, 0, time.UTC)
+	if _, err := svc.RecordInspection(movB.ID, true, "通过", ts); err != nil {
+		t.Fatal(err)
+	}
+	ts = ts.Add(time.Hour)
+	if _, err := svc.RecordProcess(movB.ID, domain.StepCleaning, ts, "清洗完成"); err != nil {
+		t.Fatal(err)
+	}
+	movB, _ = svc.store.GetMovement(movB.ID)
+	if movB.Status != domain.StatusCleaningDone {
+		t.Fatalf("拆检通过并清洗后状态应为 cleaning_done, got %s", movB.Status)
+	}
+	if _, err := svc.Rework(movB.ID); !errors.Is(err, domain.ErrReworkNotAllowed) {
+		t.Fatalf("拆检通过后清洗完成不应允许返工, got err=%v", err)
+	}
+	movB, _ = svc.store.GetMovement(movB.ID)
+	if movB.Status != domain.StatusCleaningDone || movB.Round != 1 {
+		t.Fatalf("被拒绝的返工不应改变状态或轮次, got status=%s round=%d", movB.Status, movB.Round)
+	}
+}
+
 func TestProcessTimestampMustIncrease(t *testing.T) {
 	svc := setupService()
 	promised := time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)

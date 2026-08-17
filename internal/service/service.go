@@ -185,7 +185,7 @@ func (s *Service) AddTimingReading(movementID string, reading float64, timestamp
 // Rework 开启新一轮返工，保留历史记录。
 func (s *Service) Rework(movementID string) (*domain.Movement, error) {
 	return s.store.UpdateMovement(movementID, func(state *store.MovementState) error {
-		if state.Movement.Status != domain.StatusRework && state.Movement.Status != domain.StatusInspectionFailed {
+		if !canRework(state) {
 			return domain.ErrReworkNotAllowed
 		}
 		state.Movement.Round++
@@ -193,6 +193,31 @@ func (s *Service) Rework(movementID string) (*domain.Movement, error) {
 		state.Movement.UpdatedAt = time.Now().UTC()
 		return nil
 	})
+}
+
+// canRework 判断当前状态是否允许发起返工。
+//
+// 允许返工的状态：
+//   - 已处于返工状态（上一轮走时复测失败，新轮次尚未开始拆检）；
+//   - 当前轮次拆检未通过：无论停留在拆检未通过状态，还是已经按流程完成清洗
+//     （此时装配会被关键零件门禁拦截，机芯被卡在清洗完成状态），都可以发起返工进入下一轮。
+//
+// 拆检通过后进入的工序状态、等待复测、已交付等状态不允许返工，避免绕过正常流程。
+// 拆检通过后完成清洗同样不允许返工——这是正常流程的中间状态，应由装配继续推进。
+func canRework(state *store.MovementState) bool {
+	switch state.Movement.Status {
+	case domain.StatusRework, domain.StatusInspectionFailed:
+		return true
+	case domain.StatusCleaningDone:
+		// 拆检未通过后按流程完成了清洗，装配被关键零件门禁拦截，机芯被卡在清洗完成状态，
+		// 此时只能通过返工进入下一轮。仅当当前轮次拆检未通过时才放行，避免放宽
+		// 拆检通过后正常清洗完成状态的返工限制。
+		return state.Inspection != nil &&
+			state.Inspection.Round == state.Movement.Round &&
+			!state.Inspection.Result
+	default:
+		return false
+	}
 }
 
 // ListMovements 查询全部机芯或按状态过滤。
