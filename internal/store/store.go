@@ -128,10 +128,10 @@ func (s *MemoryStore) AssignMovementToBatch(batchID, movementID string) (*domain
 		movement = cloneMovement(movement)
 		movement.BatchID = batchID
 		s.movements[movementID] = movement
+		batch = cloneBatch(batch)
+		batch.MovementIDs = append(batch.MovementIDs, movementID)
+		s.batches[batchID] = batch
 	}
-	batch = cloneBatch(batch)
-	batch.MovementIDs = append(batch.MovementIDs, movementID)
-	s.batches[batchID] = batch
 	return cloneBatch(batch), cloneMovement(movement), nil
 }
 
