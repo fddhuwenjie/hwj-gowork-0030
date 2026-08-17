@@ -113,6 +113,10 @@ func (s *MemoryStore) AssignMovementToBatch(batchID, movementID string) (*domain
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	batch, ok := s.batches[batchID]
+	if !ok {
+		return nil, nil, domain.ErrBatchNotFound
+	}
 	movement, ok := s.movements[movementID]
 	if !ok {
 		return nil, nil, domain.ErrMovementNotFound
@@ -124,12 +128,6 @@ func (s *MemoryStore) AssignMovementToBatch(batchID, movementID string) (*domain
 		movement = cloneMovement(movement)
 		movement.BatchID = batchID
 		s.movements[movementID] = movement
-	}
-	batch, ok := s.batches[batchID]
-	if !ok {
-		return nil, nil, domain.ErrBatchNotFound
-	}
-	if len(batch.MovementIDs) == 0 || batch.MovementIDs[len(batch.MovementIDs)-1] != movementID {
 		batch = cloneBatch(batch)
 		batch.MovementIDs = append(batch.MovementIDs, movementID)
 		s.batches[batchID] = batch
