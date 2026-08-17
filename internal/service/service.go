@@ -185,9 +185,7 @@ func (s *Service) AddTimingReading(movementID string, reading float64, timestamp
 // Rework 开启新一轮返工，保留历史记录。
 func (s *Service) Rework(movementID string) (*domain.Movement, error) {
 	return s.store.UpdateMovement(movementID, func(state *store.MovementState) error {
-		failedAfterCleaning := state.Movement.Status == domain.StatusCleaningDone &&
-			state.Inspection != nil && state.Inspection.Round == state.Movement.Round && !state.Inspection.Result
-		if state.Movement.Status != domain.StatusRework && state.Movement.Status != domain.StatusInspectionFailed && !failedAfterCleaning {
+		if state.Movement.Status != domain.StatusRework && state.Movement.Status != domain.StatusInspectionFailed {
 			return domain.ErrReworkNotAllowed
 		}
 		state.Movement.Round++
