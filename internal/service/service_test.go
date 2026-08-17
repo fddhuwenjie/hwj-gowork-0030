@@ -367,12 +367,54 @@ func TestBatchLifecycleAndAssignmentConflict(t *testing.T) {
 	if _, err := svc.AssignMovementToBatch(first.ID, movement.ID); err != nil {
 		t.Fatalf("重复关联同一批次应幂等: %v", err)
 	}
+	// 幂等不应产生重复成员：重复关联后批次详情仍只含该机芯一次。
+	storedDetail, err = svc.GetBatch(first.ID)
+	if err != nil || len(storedDetail.Batch.MovementIDs) != 1 || len(storedDetail.Movements) != 1 {
+		t.Fatalf("重复关联同一批次不应产生重复成员: err=%v movements=%d", err, len(storedDetail.Movements))
+	}
 	if _, err := svc.AssignMovementToBatch(second.ID, movement.ID); !errors.Is(err, domain.ErrMovementAlreadyAssigned) {
 		t.Fatalf("跨批次重复关联应冲突，得到 %v", err)
 	}
 	stored, _ := svc.store.GetMovement(movement.ID)
 	if stored.BatchID != first.ID {
 		t.Fatalf("失败关联不应改变原批次，得到 %q", stored.BatchID)
+	}
+}
+
+func TestConcurrentBatchAssignmentIsIdempotent(t *testing.T) {
+	svc := setupService()
+	batch := svc.CreateBatch()
+	movement, _ := svc.CreateMovement("Retry", time.Now().UTC(), domain.RiskMedium)
+
+	// 模拟客户端重试：并发多次把同一机芯关联到同一批次。
+	const goroutines = 32
+	var wg sync.WaitGroup
+	errs := make(chan error, goroutines)
+	start := make(chan struct{})
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, err := svc.AssignMovementToBatch(batch.ID, movement.ID)
+			errs <- err
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("并发重复关联应全部幂等成功，得到错误: %v", err)
+		}
+	}
+	detail, err := svc.GetBatch(batch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Batch.MovementIDs) != 1 || len(detail.Movements) != 1 || detail.Movements[0].ID != movement.ID {
+		t.Fatalf("并发重复关联后批次成员应唯一: movements=%d detail=%+v", len(detail.Movements), detail)
 	}
 }
 

@@ -109,6 +109,10 @@ func (s *MemoryStore) GetBatch(id string) (*domain.ServiceBatch, bool) {
 }
 
 // AssignMovementToBatch 原子关联批次和机芯。
+//
+// 幂等：机芯已关联到同一批次时，重复请求成功但不产生重复成员。
+// 首次关联：机芯尚未关联任何批次时写入归属关系并加入批次成员。
+// 跨批次冲突：机芯已关联其他批次时返回 ErrMovementAlreadyAssigned。
 func (s *MemoryStore) AssignMovementToBatch(batchID, movementID string) (*domain.ServiceBatch, *domain.Movement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -121,17 +125,22 @@ func (s *MemoryStore) AssignMovementToBatch(batchID, movementID string) (*domain
 	if !ok {
 		return nil, nil, domain.ErrMovementNotFound
 	}
+	// 跨批次冲突：机芯已归属其他批次，拒绝关联。
 	if movement.BatchID != "" && movement.BatchID != batchID {
 		return nil, nil, domain.ErrMovementAlreadyAssigned
 	}
+	// 首次关联：机芯尚未归属任何批次，写入归属关系。
 	if movement.BatchID == "" {
 		movement = cloneMovement(movement)
 		movement.BatchID = batchID
 		s.movements[movementID] = movement
 	}
+	// 幂等去重：机芯已在当前批次成员列表中时不再追加，避免重复请求产生重复成员。
 	batch = cloneBatch(batch)
-	batch.MovementIDs = append(batch.MovementIDs, movementID)
-	s.batches[batchID] = batch
+	if !containsString(batch.MovementIDs, movementID) {
+		batch.MovementIDs = append(batch.MovementIDs, movementID)
+		s.batches[batchID] = batch
+	}
 	return cloneBatch(batch), cloneMovement(movement), nil
 }
 
@@ -224,4 +233,14 @@ func cloneProcessRecords(records []domain.ProcessRecord) []domain.ProcessRecord 
 
 func cloneTimingReadings(readings []domain.TimingTestReading) []domain.TimingTestReading {
 	return append([]domain.TimingTestReading(nil), readings...)
+}
+
+// containsString 判断字符串切片中是否包含目标值。
+func containsString(items []string, target string) bool {
+	for _, item := range items {
+		if item == target {
+			return true
+		}
+	}
+	return false
 }
