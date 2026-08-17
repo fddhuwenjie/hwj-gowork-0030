@@ -242,12 +242,12 @@ func lastEventTime(state *store.MovementState, round int) time.Time {
 		latest = state.Inspection.Timestamp
 	}
 	for _, record := range state.ProcessRecords {
-		if record.Round == round && record.Timestamp.After(latest) {
+		if record.Timestamp.After(latest) {
 			latest = record.Timestamp
 		}
 	}
 	for _, reading := range state.TimingTestReadings {
-		if reading.Round == round && reading.Timestamp.After(latest) {
+		if reading.Timestamp.After(latest) {
 			latest = reading.Timestamp
 		}
 	}
