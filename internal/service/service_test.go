@@ -345,6 +345,58 @@ func TestTimestampsIncreaseAcrossInspectionProcessAndTiming(t *testing.T) {
 	}
 }
 
+func TestNewRoundTimelineIndependentFromPreviousRound(t *testing.T) {
+	svc := setupService()
+	mov, _ := svc.CreateMovement("ETA 2824-2", time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC), domain.RiskMedium)
+
+	// 第一轮：拆检通过、四道工序、复测读数超出容差 -> 进入返工
+	base := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
+	if _, err := svc.RecordInspection(mov.ID, true, "通过", base); err != nil {
+		t.Fatal(err)
+	}
+	for i, step := range []domain.ProcessStep{domain.StepCleaning, domain.StepAssembly, domain.StepLubrication, domain.StepAdjusting} {
+		if _, err := svc.RecordProcess(mov.ID, step, base.Add(time.Duration(i+1)*time.Hour), ""); err != nil {
+			t.Fatalf("记录 %s 失败: %v", step, err)
+		}
+	}
+	// 13:00 不合格读数 -> 状态变为 rework
+	if _, err := svc.AddTimingReading(mov.ID, 10.0, base.Add(5*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	// 开启返工，进入第二轮
+	if _, err := svc.Rework(mov.ID); err != nil {
+		t.Fatal(err)
+	}
+	mov, _ = svc.store.GetMovement(mov.ID)
+	if mov.Round != 2 || mov.Status != domain.StatusReceived {
+		t.Fatalf("返工后应 round=2 received, got round=%d status=%s", mov.Round, mov.Status)
+	}
+
+	// 第二轮第一条拆检记录时间早于上一轮全部记录（上一轮最晚 13:00），不应冲突
+	if _, err := svc.RecordInspection(mov.ID, true, "第二轮拆检", base.Add(-1*time.Hour)); err != nil {
+		t.Fatalf("新一轮时间线应独立计算，拆检不应受上一轮记录限制: %v", err)
+	}
+
+	// 第二轮内时间递增约束仍然有效：清洗早于本轮拆检应被拒绝
+	if _, err := svc.RecordProcess(mov.ID, domain.StepCleaning, base.Add(-2*time.Hour), ""); !errors.Is(err, domain.ErrTimestampNotIncreasing) {
+		t.Fatalf("本轮内仍应校验时间递增, 得到: %v", err)
+	}
+
+	// 第二轮继续正常推进
+	if _, err := svc.RecordProcess(mov.ID, domain.StepCleaning, base.Add(30*time.Minute), ""); err != nil {
+		t.Fatalf("本轮清洗失败: %v", err)
+	}
+
+	// 上一轮工序与复测历史完整保留，并与新一轮记录并存
+	if recs := svc.store.GetProcessRecords(mov.ID); len(recs) != 5 || recs[0].Round != 1 || recs[4].Round != 2 {
+		t.Fatalf("上一轮工序记录应保留且与新一轮并存, got %+v", recs)
+	}
+	if rs := svc.store.GetTimingReadings(mov.ID); len(rs) != 1 || rs[0].Round != 1 {
+		t.Fatalf("上一轮复测记录应保留, got %+v", rs)
+	}
+}
+
 func TestBatchLifecycleAndAssignmentConflict(t *testing.T) {
 	svc := setupService()
 	first := svc.CreateBatch()

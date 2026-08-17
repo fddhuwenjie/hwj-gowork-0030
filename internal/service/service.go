@@ -241,13 +241,15 @@ func lastEventTime(state *store.MovementState, round int) time.Time {
 	if state.Inspection != nil && state.Inspection.Round == round {
 		latest = state.Inspection.Timestamp
 	}
+	// 时间递增约束按轮次隔离：只统计本轮的工序与复测记录，
+	// 上一轮保留的历史记录不应限制新一轮的起始时间。
 	for _, record := range state.ProcessRecords {
-		if record.Timestamp.After(latest) {
+		if record.Round == round && record.Timestamp.After(latest) {
 			latest = record.Timestamp
 		}
 	}
 	for _, reading := range state.TimingTestReadings {
-		if reading.Timestamp.After(latest) {
+		if reading.Round == round && reading.Timestamp.After(latest) {
 			latest = reading.Timestamp
 		}
 	}
